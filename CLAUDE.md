@@ -45,25 +45,30 @@ billed — never start a real council run just to verify code; the tests mock th
   format-protecting rules ("one line per section", "exact format", "no numbering").
   Agents that need to log or display the result also return the rendered text as
   `output`, so logs, the UI, and `replay_effort.py` are unchanged.
-- Model tiers (`agents/base_agent.py`): `DEFAULT_MODEL` (`claude-sonnet-5-5`) for
-  planner/writer, `FEEDBACK_MODEL` (`claude-haiku-4-5`) for reviewers,
-  `INITIAL_DRAFT_MODEL` (`claude-opus-5-5`) for the first plan + first write only.
-  **Thinking can't be disabled on the 5.5 family** — `{"type": "disabled"}` is a 400 on
-  both — so `_request_params(model, max_tokens)` picks per model: Opus 5.5 at effort
-  `medium` (set explicitly; the API default dropped from Opus 5's `high`), Sonnet 5.5
-  adaptive at effort `low`, anything else (Haiku, a test override) keeps thinking disabled.
+- Model tiers (`agents/base_agent.py`): `DEFAULT_MODEL` (`claude-sonnet-5-6`) for
+  planner/writer, `FEEDBACK_MODEL` (`claude-haiku-5-5`) for reviewers,
+  `INITIAL_DRAFT_MODEL` (`claude-opus-5-6`) for the first plan + first write only.
+  **Thinking can't be disabled on Opus/Sonnet 5.6** — `{"type": "disabled"}` is a 400 on
+  both — so `_request_params(model, max_tokens)` picks per model: Opus 5.6 at effort
+  `medium`, Sonnet 5.6 adaptive at effort `low` (both set explicitly), anything else
+  (Haiku 5.5, a test override) keeps thinking disabled. Haiku 5.5 has no server-side
+  refusal fallback, so `_stream` re-sends a declined Haiku call to `DEFAULT_MODEL`
+  (`_REFUSAL_FALLBACK`); `RefusalError` is raised only if Sonnet declines too.
+  Opus 5.6 requires 30-day data retention (400 under zero data retention).
   `_call_claude(effort=...)` overrides the level (ignored on thinking-disabled models);
   only `SensoryQuotaAgent` passes one (`SENSORY_EFFORT`, `medium`). Variance and both
   `plan_revision` calls were replayed at `low` vs `medium` on identical inputs
   (`replay_effort.py`, which rebuilds any analysis call's inputs from a run log) and stay
-  at `low`; Sensory at `low` miscounted a thin section as in-band.
-  The 5.5 models also get `THINKING_HEADROOM` (16k) on `max_tokens` — thinking counts
+  at `low`; Sensory at `low` miscounted a thin section as in-band. (Those replays ran on
+  the 5.5 models and have not been repeated on 5.6.)
+  The 5.6 models also get `THINKING_HEADROOM` (16k) on `max_tokens` — thinking counts
   toward the limit — and server-side refusal fallback (`fallbacks: "default"`, beta
   `server-side-fallback-2026-07-01`). Both call methods go through `_send`, which
   **streams** (`beta.messages.stream` → `get_final_message`): the SDK refuses non-streaming
   `max_tokens` above ~21k. `_first_text` raises `RefusalError` (with the category) on a
   refusal that survives fallback and reads blocks by type, since a response can open with
-  a thinking block. New models need an `_EFFORT_BY_MODEL` entry or they fall back to
+  a thinking block. `_call_claude_json` also raises `StructuredOutputError` on
+  `stop_reason: "schema_enforcement_failed"`. New models need an `_EFFORT_BY_MODEL` entry or they fall back to
   disabled thinking (a 400 on any model that rejects it).
   `PlanningAgent.run`/`WriterAgent.run` take an optional
   `model` override (falls back to `self.model`); the orchestrator passes

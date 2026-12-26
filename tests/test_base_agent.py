@@ -31,13 +31,13 @@ def _agent_returning(response, model=DEFAULT_MODEL):
     return agent, stream
 
 
-def test_model_tiers_are_the_5_5_family():
-    assert DEFAULT_MODEL == "claude-sonnet-5-5"
-    assert INITIAL_DRAFT_MODEL == "claude-opus-5-5"
-    assert FEEDBACK_MODEL == "claude-haiku-4-5"
+def test_model_tiers_are_current():
+    assert DEFAULT_MODEL == "claude-sonnet-5-6"
+    assert INITIAL_DRAFT_MODEL == "claude-opus-5-6"
+    assert FEEDBACK_MODEL == "claude-haiku-5-5"
 
 
-def test_opus_5_5_runs_medium_effort_with_headroom_and_no_disabled_thinking():
+def test_opus_5_6_runs_medium_effort_with_headroom_and_no_disabled_thinking():
     agent, stream = _agent_returning(_response(_text("ok")))
     assert agent._call_claude("sys", "user", model=INITIAL_DRAFT_MODEL,
                               max_tokens=16000) == "ok"
@@ -49,7 +49,7 @@ def test_opus_5_5_runs_medium_effort_with_headroom_and_no_disabled_thinking():
     assert kwargs["extra_body"] == {"fallbacks": "default"}
 
 
-def test_sonnet_5_5_runs_adaptive_at_low_effort():
+def test_sonnet_5_6_runs_adaptive_at_low_effort():
     agent, stream = _agent_returning(_response(_text("ok")))
     agent._call_claude("sys", "user")
     kwargs = stream.call_args.kwargs
@@ -88,6 +88,26 @@ def test_refusal_raises_a_readable_error_naming_the_category():
         stop_details=SimpleNamespace(category="general_harms")))
     with pytest.raises(RefusalError, match="general_harms"):
         agent._call_claude("sys", "user")
+
+
+def test_haiku_refusal_is_retried_on_sonnet():
+    agent, stream = _agent_returning(None, model=FEEDBACK_MODEL)
+    stream.return_value.__enter__.return_value.get_final_message.side_effect = [
+        _response(stop_reason="refusal"), _response(_text("ok"))]
+    assert agent._call_claude("sys", "user", max_tokens=4096) == "ok"
+    first, second = [c.kwargs for c in stream.call_args_list]
+    assert first["model"] == FEEDBACK_MODEL
+    assert second["model"] == DEFAULT_MODEL
+    assert second["output_config"] == {"effort": "low"}
+    assert second["max_tokens"] == 4096 + THINKING_HEADROOM
+    assert second["messages"] == first["messages"]
+
+
+def test_refusal_by_both_haiku_and_sonnet_raises():
+    agent, stream = _agent_returning(_response(stop_reason="refusal"), model=FEEDBACK_MODEL)
+    with pytest.raises(RefusalError):
+        agent._call_claude("sys", "user")
+    assert stream.call_count == 2
 
 
 def test_returns_floor_for_a_typical_target():
@@ -160,7 +180,7 @@ SCHEMA = {"type": "object", "properties": {"x": {"type": "string"}},
           "required": ["x"], "additionalProperties": False}
 
 
-def test_schema_shares_output_config_with_effort_on_a_5_5_model():
+def test_schema_shares_output_config_with_effort_on_an_effort_model():
     agent, stream = _agent_returning(_response(_text('{"x": "a"}')))
     assert agent._call_claude_json("sys", "user", SCHEMA) == {"x": "a"}
     kwargs = stream.call_args.kwargs
@@ -187,6 +207,13 @@ def test_truncated_structured_output_raises_instead_of_returning_a_partial_dict(
     from agents.base_agent import StructuredOutputError
     agent, _ = _agent_returning(_response(_text('{"x": "cut o'), stop_reason="max_tokens"))
     with pytest.raises(StructuredOutputError, match="max_tokens"):
+        agent._call_claude_json("sys", "user", SCHEMA)
+
+
+def test_schema_enforcement_failure_raises_even_if_the_text_parses():
+    from agents.base_agent import StructuredOutputError
+    agent, _ = _agent_returning(_response(_text('{}'), stop_reason="schema_enforcement_failed"))
+    with pytest.raises(StructuredOutputError, match="did not match"):
         agent._call_claude_json("sys", "user", SCHEMA)
 
 
