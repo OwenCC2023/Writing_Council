@@ -8,11 +8,11 @@ import anthropic
 
 load_dotenv(Path(__file__).parent.parent / ".env")
 
-DEFAULT_MODEL = "claude-sonnet-5-5"
-FEEDBACK_MODEL = "claude-haiku-4-5"
+DEFAULT_MODEL = "claude-sonnet-5-6"
+FEEDBACK_MODEL = "claude-haiku-5-5"
 # Model for the initial plan + initial write only (Outer's first inner call).
 # Revisions and reviewers keep their own models.
-INITIAL_DRAFT_MODEL = "claude-opus-5-5"
+INITIAL_DRAFT_MODEL = "claude-opus-5-6"
 
 # Output ceiling. Prose runs ~1.4 tokens per word; the ceiling keeps a runaway
 # target from requesting more than the API will return.
@@ -35,16 +35,15 @@ def max_tokens_for(target_length: str, floor: int) -> int:
     words = int(digits)
     return max(floor, min(int(words * _TOKENS_PER_WORD), MAX_OUTPUT_TOKENS))
 
-# Thinking is not optional on the 5.5 family: `{"type": "disabled"}` is a 400 on
-# both Opus 5.5 and Sonnet 5.5, so effort is the only control. Opus 5.5's API
-# default is `medium` (one level below Opus 5's `high`); it is set explicitly so
-# the default can't move under us. Sonnet 5.5 runs at `low`, where it skips
-# thinking on most simple requests. Any other model (Haiku reviewers, a test's
-# override) keeps thinking disabled, as before. Text extraction reads blocks by
-# type, since a response can open with a thinking block.
+# Thinking can't be turned off on Opus 5.6 or Sonnet 5.6 (`{"type": "disabled"}`
+# is a 400), so effort is the only control. Both default to `medium` in the API;
+# it is set explicitly so the default can't move under us. Any other model (the
+# Haiku 5.5 reviewers, which still accept it, or a test's override) keeps thinking
+# disabled. Text extraction reads blocks by type, since a response can open with
+# a thinking block.
 _EFFORT_BY_MODEL = {
-    "claude-opus-5-5": "medium",
-    "claude-sonnet-5-5": "low",
+    "claude-opus-5-6": "medium",
+    "claude-sonnet-5-6": "low",
 }
 _THINKING_DISABLED = {"type": "disabled"}
 
@@ -77,7 +76,7 @@ def _request_params(model: str, max_tokens: int, effort: str = None,
 
     `effort` overrides the model's default level, and is ignored on a model with
     no `_EFFORT_BY_MODEL` entry — those run thinking-disabled, where an effort
-    field is at best meaningless (Haiku 4.5 rejects it). `schema`, when given,
+    field is not needed. `schema`, when given,
     constrains the response to that JSON schema via `output_config.format`, which
     every model here supports and which shares `output_config` with effort.
     """
@@ -175,6 +174,9 @@ class BaseAgent:
         response = self._stream(model or self.model, max_tokens, system_prompt,
                                 user_prompt, effort, schema)
         text = self._first_text(response)
+        if getattr(response, "stop_reason", None) == "schema_enforcement_failed":
+            raise StructuredOutputError(
+                f"{type(self).__name__}: structured response did not match the schema")
         if getattr(response, "stop_reason", None) == "max_tokens":
             raise StructuredOutputError(
                 f"{type(self).__name__}: structured response hit max_tokens "
