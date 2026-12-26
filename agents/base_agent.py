@@ -57,6 +57,10 @@ THINKING_HEADROOM = 16000
 # on dark fiction otherwise kills a run minutes and dollars in.
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
+# Haiku 5.5 has no server-side fallback (the API rejects the parameter), so a
+# declined reviewer call is re-sent from here.
+_REFUSAL_FALLBACK = {FEEDBACK_MODEL: DEFAULT_MODEL}
+
 
 class RefusalError(RuntimeError):
     """The model (and any fallback) declined the request."""
@@ -131,14 +135,22 @@ class BaseAgent:
                 effort: str = None, schema: dict = None):
         """Stream one request and return the final message. Streaming because the
         SDK refuses a non-streaming call whose max_tokens could run past ten
-        minutes (~21k tokens), which thinking headroom on a long write crosses."""
+        minutes (~21k tokens), which thinking headroom on a long write crosses.
+        A refusal from a model in `_REFUSAL_FALLBACK` is retried once on its
+        stand-in, with that model's own settings."""
         with self.client.beta.messages.stream(
             model=model,
             system=system_prompt,
             messages=[{"role": "user", "content": content}],
             **_request_params(model, max_tokens, effort, schema),
         ) as stream:
-            return stream.get_final_message()
+            response = stream.get_final_message()
+        fallback = _REFUSAL_FALLBACK.get(model)
+        if fallback and getattr(response, "stop_reason", None) == "refusal":
+            print(f"[{type(self).__name__}] {model} declined; retrying on {fallback}.")
+            return self._stream(fallback, max_tokens, system_prompt, content,
+                                effort, schema)
+        return response
 
     def _send(self, model: str, max_tokens: int, system_prompt: str, content,
               effort: str = None) -> str:

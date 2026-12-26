@@ -90,6 +90,26 @@ def test_refusal_raises_a_readable_error_naming_the_category():
         agent._call_claude("sys", "user")
 
 
+def test_haiku_refusal_is_retried_on_sonnet():
+    agent, stream = _agent_returning(None, model=FEEDBACK_MODEL)
+    stream.return_value.__enter__.return_value.get_final_message.side_effect = [
+        _response(stop_reason="refusal"), _response(_text("ok"))]
+    assert agent._call_claude("sys", "user", max_tokens=4096) == "ok"
+    first, second = [c.kwargs for c in stream.call_args_list]
+    assert first["model"] == FEEDBACK_MODEL
+    assert second["model"] == DEFAULT_MODEL
+    assert second["output_config"] == {"effort": "low"}
+    assert second["max_tokens"] == 4096 + THINKING_HEADROOM
+    assert second["messages"] == first["messages"]
+
+
+def test_refusal_by_both_haiku_and_sonnet_raises():
+    agent, stream = _agent_returning(_response(stop_reason="refusal"), model=FEEDBACK_MODEL)
+    with pytest.raises(RefusalError):
+        agent._call_claude("sys", "user")
+    assert stream.call_count == 2
+
+
 def test_returns_floor_for_a_typical_target():
     # 8,000 words * 1.4 = 11,200, below the writer's 16000 floor.
     assert max_tokens_for("8,000 words", 16000) == 16000

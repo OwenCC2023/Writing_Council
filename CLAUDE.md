@@ -51,8 +51,9 @@ billed — never start a real council run just to verify code; the tests mock th
   **Thinking can't be disabled on Opus/Sonnet 5.6** — `{"type": "disabled"}` is a 400 on
   both — so `_request_params(model, max_tokens)` picks per model: Opus 5.6 at effort
   `medium`, Sonnet 5.6 adaptive at effort `low` (both set explicitly), anything else
-  (Haiku 5.5, a test override) keeps thinking disabled. Haiku 5.5 has **no server-side
-  refusal fallback**, so a reviewer refusal raises `RefusalError` and ends the run.
+  (Haiku 5.5, a test override) keeps thinking disabled. Haiku 5.5 has no server-side
+  refusal fallback, so `_stream` re-sends a declined Haiku call to `DEFAULT_MODEL`
+  (`_REFUSAL_FALLBACK`); `RefusalError` is raised only if Sonnet declines too.
   Opus 5.6 requires 30-day data retention (400 under zero data retention).
   `_call_claude(effort=...)` overrides the level (ignored on thinking-disabled models);
   only `SensoryQuotaAgent` passes one (`SENSORY_EFFORT`, `medium`). Variance and both
